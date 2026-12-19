@@ -6,14 +6,19 @@
 // views, likes, comments, subscribers, titles. Engaged views and hours stay with the run, 2 to 3 days behind.
 //
 // Quota per reading, from https://developers.google.com/youtube/v3/determine_quota_cost:
-//   channels.list 1, playlistItems.list 1 per channel, videos.list 1 per 50 videos.
-// With 3 channels and up to 100 videos that is 6 units. See README for the day's total.
+//   channels.list 1, playlistItems.list 1 per channel, videos.list 1 per 50 videos,
+//   commentThreads.list 1 per channel.
+// With 3 channels and up to 100 videos that is 9 units. See README for the day's total.
+//
+// Comments are public text by other people. They are read with the key only (an OAuth token with the
+// read-only scope is refused), kept only in the open page, never in the sealed data or on disk.
 //
 // Every number is put on the page as YouTube gave it. Nothing is added up or worked out (III.E.4.h).
 
 export const DATA_API = 'https://www.googleapis.com/youtube/v3';
 export const LIVE_EVERY_MS = 2 * 60000;
 const RECENT_UPLOADS = 5;
+const COMMENTS_PER_CHANNEL = 20;
 const SHORT_MAX_SECONDS = 180; // Same rule as fetch.mjs when YouTube gives no content type.
 
 const num = (v) => (v === undefined || v === null || v === '' ? null : Number(v));
@@ -98,7 +103,39 @@ export async function readLive({data, http = fetch, now = Date.now()}) {
     const json = await get('videos', {part: 'snippet,contentDetails,status,statistics', id: all.slice(i, i + 50).join(','), maxResults: '50'});
     videos.push(...(json.items ?? []));
   }
-  return {channels, recent, videos, askedIds: all, at: now};
+
+  // Comments are extra: a channel whose comments can't be read keeps its counters.
+  const comments = [];
+  const commentErrors = {};
+  if (live.apiKey) {
+    for (const id of channelIds) {
+      try {
+        const json = await get('commentThreads', {part: 'snippet', allThreadsRelatedToChannelId: id, order: 'time', textFormat: 'plainText', maxResults: String(COMMENTS_PER_CHANNEL)});
+        for (const t of json.items ?? []) comments.push(commentFrom(t, id));
+      } catch (err) {
+        if (err.code === 'offline') throw err;
+        commentErrors[id] = err.code;
+      }
+    }
+  } else {
+    for (const id of channelIds) commentErrors[id] = 'nokey';
+  }
+  return {channels, recent, videos, askedIds: all, comments, commentErrors, at: now};
+}
+
+function commentFrom(thread, channelId) {
+  const top = thread.snippet?.topLevelComment ?? {};
+  const s = top.snippet ?? {};
+  return {
+    id: top.id ?? thread.id,
+    channelId,
+    videoId: thread.snippet?.videoId ?? s.videoId ?? null,
+    author: s.authorDisplayName ?? '',
+    byChannel: s.authorChannelId?.value === channelId,
+    text: s.textDisplay ?? '',
+    publishedAt: s.publishedAt ?? null,
+    replies: num(thread.snippet?.totalReplyCount),
+  };
 }
 
 function liveNumbers(v) {
@@ -156,11 +193,21 @@ export function applyLive(data, answer) {
     }
     for (const v of [...c.long, ...c.shorts]) {
       const fresh = byId.get(v.id);
-      if (fresh) Object.assign(v, liveNumbers(fresh));
+      if (!fresh) continue;
+      const before = v.views;
+      Object.assign(v, liveNumbers(fresh));
+      // The run's own number with the run's time, shown beside the new one. Two numbers as YouTube gave
+      // them, each with its time (III.E.4.f). No difference is worked out: that would be a derived metric (III.E.4.h).
+      if (before !== null && before !== undefined && v.views !== null && before !== v.views) {
+        v.earlier = {views: before, at: c.lastOk ?? data.generatedAt ?? null};
+      }
     }
     c.long.sort(byNewest);
     c.shorts.sort(byNewest);
   }
+  const byNew = (a, b) => String(b.publishedAt).localeCompare(String(a.publishedAt));
+  out.comments = [...(answer.comments ?? [])].sort(byNew);
+  out.commentErrors = answer.commentErrors ?? {};
   out.liveAt = new Date(answer.at).toISOString();
   return out;
 }

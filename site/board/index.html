@@ -176,6 +176,22 @@ details.more dl { margin: 4px 0 0; display: flex; flex-wrap: wrap; gap: 2px 18px
 details.more dl div { display: flex; gap: 6px; }
 details.more dd { margin: 0; color: var(--ink); }
 
+/* Now: the videos that matter, all channels together, at the top. */
+.subs { display: flex; flex-wrap: wrap; gap: 4px 16px; padding-block: 10px 4px; font-size: 14px; color: var(--muted); }
+.subs b { font-family: var(--font-num); color: var(--ink); font-weight: 600; }
+.nowrow { display: grid; grid-template-columns: 96px minmax(0, 1fr); gap: 4px 10px; padding-block: 10px; border-block-end: 1px solid var(--rule); align-items: start; }
+.nowrow img, .nowrow .nothumb { width: 96px; }
+.nowrow .title { font-weight: 500; line-height: 1.35; display: block; }
+.nowrow .big { font-family: var(--font-num); font-weight: 600; font-size: 20px; line-height: 1.2; color: var(--ch); }
+.nowrow .big small { font-family: var(--font-body); font-size: 13px; font-weight: 400; color: var(--muted); }
+.nowrow .was { font-size: 13px; color: var(--muted); }
+/* Comments: newest first, from every channel. */
+.cmt { padding-block: 10px; border-block-end: 1px solid var(--rule); display: grid; gap: 2px; }
+.cmt .who { font-weight: 600; }
+.cmt .text { white-space: pre-wrap; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 6; -webkit-box-orient: vertical; overflow: hidden; }
+.cmt .reply { font-size: 14px; font-weight: 600; }
+details.rest .cmt:last-child, .nowrow:last-child { border-block-end: 0; }
+
 /* Footer: the terms' links and privacy sentence */
 footer { border-block-start: 1px solid var(--rule); padding-block-start: 12px; font-size: 14px; color: var(--muted); display: grid; gap: 6px; max-width: 75ch; }
 footer nav { display: flex; flex-wrap: wrap; gap: 4px 16px; }
@@ -264,6 +280,7 @@ function ago(iso) {
   if (minutes === 1) return 'לפני דקה';
   if (minutes < 60) return `לפני ${minutes} דקות`;
   const hours = Math.round(minutes / 60);
+  if (hours >= 24) return `ב־${shortDate(iso)}`;
   if (hours === 1) return 'לפני שעה';
   if (hours === 2) return 'לפני שעתיים';
   return `לפני ${hours} שעות`;
@@ -506,6 +523,94 @@ function footer(data) {
       h('a', {href: '../privacy.html'}, 'מדיניות הפרטיות של הדף')));
 }
 
+// ---- What is happening now ----
+
+const RECENT_DAYS = 14;
+const NOW_SHOWN = 6;
+
+function nowItems(data) {
+  const cutoff = Date.now() - RECENT_DAYS * 86400000;
+  const items = [];
+  data.channels.forEach((c, i) => {
+    for (const v of [...(c.long || []), ...(c.shorts || [])]) {
+      const recent = v.publishedAt && Date.parse(v.publishedAt) >= cutoff;
+      if (recent || v.earlier) items.push({...v, channelName: c.name, channelIndex: i});
+    }
+  });
+  return items.sort((a, b) => String(b.publishedAt).localeCompare(String(a.publishedAt)));
+}
+
+function nowRow(v) {
+  const small = [v.likes !== null && v.likes !== undefined ? `${count(v.likes)} לייקים` : null,
+    v.comments !== null && v.comments !== undefined ? `${count(v.comments)} תגובות` : null].filter(Boolean).join(' · ');
+  return h('div', {class: 'nowrow', style: channelVars(v.channelIndex)},
+    v.thumb ? thumbImg(v) : h('div', {class: 'nothumb'}, 'אין תמונה'),
+    h('div', {},
+      h('a', {class: 'title', href: ytVideo(v)}, bdi(v.title)),
+      h('div', {class: 'meta'}, h('span', {class: 'dot'}), bdi(v.channelName), ` · ${v.kind === 'short' ? 'שורט' : 'פרק'}`, v.publishedAt ? ` · עלה ב־${shortDate(v.publishedAt)}` : ''),
+      h('div', {class: 'big'}, v.views === null || v.views === undefined ? h('span', {class: 'none'}, '—') : ltr(count(v.views)), h('small', {}, ' צפיות ביוטיוב'),
+        small ? h('small', {}, ` · ${small}`) : null),
+      v.earlier && v.earlier.at ? h('div', {class: 'was'}, `ב־${timeOf(v.earlier.at)}${dayKey(v.earlier.at) === dayKey(new Date().toISOString()) ? '' : ` ${shortDate(v.earlier.at)}`} היו `, ltr(count(v.earlier.views)), ' צפיות') : null));
+}
+
+function nowBlock(data) {
+  const items = nowItems(data);
+  const first = items.slice(0, NOW_SHOWN);
+  const rest = items.slice(NOW_SHOWN);
+  return h('section', {},
+    h('h2', {}, 'עכשיו ביוטיוב'),
+    h('div', {class: 'subs'}, 'מנויים:', data.channels.map((c, i) => h('span', {style: channelVars(i)}, h('span', {class: 'dot'}), bdi(c.name), ' ', c.subscribers === null || c.subscribers === undefined ? '—' : h('b', {}, ltr(count(c.subscribers)))))),
+    items.length === 0 ? h('p', {class: 'muted', style: 'padding-block:10px'}, `לא עלו סרטונים ב־${RECENT_DAYS} הימים האחרונים.`) : null,
+    first.map(nowRow),
+    rest.length ? h('details', {class: 'rest', 'data-keep': 'now-rest'}, h('summary', {}, `עוד ${rest.length}`), rest.map(nowRow)) : null,
+    h('p', {class: 'foot'}, `סרטונים מ־${RECENT_DAYS} הימים האחרונים, וכל סרטון שהמספר שלו השתנה מאז ההרצה האחרונה. "היו" הוא המספר שיוטיוב החזירה אז, בשעה שכתובה.`));
+}
+
+// ---- Comments, all channels in one list ----
+
+const COMMENTS_SHOWN = 8;
+const COMMENT_FAILURES = {
+  quota: 'נגמרה המכסה היומית', blocked: 'המפתח לא מאשר את הדף', badkey: 'המפתח לא עובד', http: 'יוטיוב לא ענתה', nokey: 'חסר המפתח של Google',
+};
+
+function videoTitles(data) {
+  const titles = new Map();
+  for (const c of data.channels) for (const v of [...(c.long || []), ...(c.shorts || []), ...(c.scheduled || [])]) titles.set(v.id, v.title);
+  return titles;
+}
+
+function commentRow(m, data, titles) {
+  const ci = data.channels.findIndex((c) => c.id === m.channelId);
+  const c = data.channels[ci];
+  return h('div', {class: 'cmt', style: channelVars(Math.max(ci, 0))},
+    h('div', {}, h('span', {class: 'who'}, m.byChannel ? 'הערוץ שלך' : bdi(m.author)), h('span', {class: 'meta'}, m.publishedAt ? ` · ${ago(m.publishedAt)}` : '')),
+    h('div', {class: 'meta'}, h('span', {class: 'dot'}), c ? bdi(c.name) : '', ' · ', bdi(titles.get(m.videoId) || 'סרטון')),
+    h('div', {class: 'text', dir: 'auto'}, m.text),
+    h('div', {class: 'meta'},
+      m.replies ? `${m.replies} תשובות · ` : '',
+      c ? h('a', {class: 'reply', href: studio(c, '/comments/inbox')}, 'לענות ב־Studio') : null));
+}
+
+function commentsBlock(data) {
+  if (!data.comments && !live.error) return null;
+  const titles = videoTitles(data);
+  const list = data.comments || [];
+  const failed = Object.entries(data.commentErrors || {}).map(([id, code]) => {
+    const c = data.channels.find((x) => x.id === id);
+    return c ? `${c.name}: ${COMMENT_FAILURES[code] || COMMENT_FAILURES.http}` : null;
+  }).filter(Boolean);
+  return h('section', {},
+    h('h2', {}, 'תגובות אחרונות'),
+    !data.comments ? h('p', {class: 'muted', style: 'padding-block:10px'}, 'התגובות נקראות יחד עם הצפיות. עוד לא נקראו.') : null,
+    data.comments && list.length === 0 ? h('p', {class: 'muted', style: 'padding-block:10px'}, 'אין תגובות.') : null,
+    list.slice(0, COMMENTS_SHOWN).map((m) => commentRow(m, data, titles)),
+    list.length > COMMENTS_SHOWN ? h('details', {class: 'rest', 'data-keep': 'comments-rest'}, h('summary', {}, `עוד ${list.length - COMMENTS_SHOWN}`), list.slice(COMMENTS_SHOWN).map((m) => commentRow(m, data, titles))) : null,
+    failed.length ? h('p', {class: 'ch-warn'}, `התגובות לא נקראו: ${failed.join('; ')}.`) : null,
+    h('div', {class: 'foot'},
+      h('p', {}, 'רק תגובות שכל אחד רואה ביוטיוב, עד 20 האחרונות מכל ערוץ. תגובות שמחכות לאישור שלך או שיוטיוב סיננה, ותשובות בתוך שרשור, מופיעות רק ב־Studio.'),
+      h('p', {}, '"לענות ב־Studio" פותח את התגובות של הערוץ. אם נפתח "אופס", הדפדפן מחובר לערוץ אחר: לוחצים "בחירה בחשבון אחר" ובוחרים את הערוץ. בדקתי ב־19.12: קישור לא מחליף ערוץ לבד.')));
+}
+
 function render(data) {
   const app = document.getElementById('app');
   // A reading every few minutes redraws the page. What Yarden opened stays open, and the page doesn't jump.
@@ -515,9 +620,11 @@ function render(data) {
     topBlock(data),
     data.notice ? h('div', {class: 'notice'}, data.notice) : null,
     alertsBlock(data),
-    channelTiles(data),
+    nowBlock(data),
+    commentsBlock(data),
     upcomingBlock(data),
     prepBlock(data),
+    channelTiles(data),
     publishedBlock(data),
     footer(data),
   ].filter(Boolean));
