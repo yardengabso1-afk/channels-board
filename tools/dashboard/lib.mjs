@@ -26,6 +26,8 @@ export const pathsFor = (root = ROOT) => ({
   reach: join(root, 'out', 'dashboard', 'reach'),
   manifest: join(root, 'out', 'dashboard', 'publish.json'),
   pipeline: join(root, 'dashboard', 'pipeline.json'),
+  // Channels shown with public numbers only, until they are connected. Ids only, no permission.
+  publicChannels: join(root, 'dashboard', 'public-channels.json'),
   page: join(root, 'dashboard', 'index.html'),
 });
 

@@ -34,6 +34,8 @@ jobs:
         env:
           BOARD_KEY: ${{ secrets.BOARD_KEY }}
           BOARD_SECRETS: ${{ secrets.BOARD_SECRETS }}
+          # Optional, saved by Yarden. Without it the page shows the run's numbers with their time.
+          LIVE_API_KEY: ${{ secrets.LIVE_API_KEY }}
           PAGES_URL: https://yardengabso1-afk.github.io/channels-board/board
         run: node tools/dashboard/cloud.mjs
       - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0

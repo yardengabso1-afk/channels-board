@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex">
 <meta name="referrer" content="no-referrer">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src https://*.ytimg.com; connect-src 'self'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' 'self'; style-src 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src https://*.ytimg.com; connect-src 'self' https://www.googleapis.com; base-uri 'none'; form-action 'none'">
 <title>לוח הערוצים</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -90,6 +90,8 @@ h1, h2, h3, p { margin: 0; }
 h1 { font-size: 22px; font-weight: 700; line-height: 1.25; }
 .updated { font-size: 17px; font-weight: 600; }
 .updated .sub { display: block; font-size: 14px; font-weight: 400; color: var(--muted); }
+.updated .sub + .sub { margin-block-start: 2px; }
+.livebad { color: var(--warn-ink); }
 .statuslink { font-weight: 600; }
 .notice { background: var(--note-bg); color: var(--note-ink); padding: 10px 14px; border-inline-start: 4px solid currentColor; font-weight: 600; }
 .notice .sub { display: block; font-weight: 400; font-size: 14px; }
@@ -182,11 +184,12 @@ footer nav { display: flex; flex-wrap: wrap; gap: 4px 16px; }
 </head>
 <body>
 <div id="app" class="wrap"><p id="loading">טוען…</p></div>
-<script>
-'use strict';
+<script type="module">
+import {LIVE_EVERY_MS, applyLive, readLive} from './live.js';
 const STATUS_PAGE = 'https://claude.ai/artifact/KkWyxr5fmKXDjU3SMCkCYU';
 const TZ = 'Asia/Jerusalem';
-const STALE_HOURS = 4; // The refresh runs about once an hour and GitHub can be late, so 4 hours means runs were missed.
+// GitHub's schedule runs every 4 to 7 hours in practice (README), so 12 hours means runs were missed.
+const STALE_HOURS = 12;
 const FEW_IMPRESSIONS = 100;
 
 // Values from the data file only ever go in as text, never as HTML.
@@ -249,7 +252,7 @@ function studioLinks(c) {
 function studioHint(data) {
   if (data.channels.length < 2) return null;
   return h('p', {}, h('strong', {}, 'נפתח דף "אופס, אין לך הרשאה"? '),
-    'הדפדפן מחובר כרגע לערוץ השני. לוחצים שם "בחירה בחשבון אחר" ובוחרים את הערוץ. אם עדיין כתוב "אופס", לוחצים "חזרה ל-Studio", ואז שוב על הכפתור כאן.');
+    'הדפדפן מחובר כרגע לערוץ אחר. לוחצים שם "בחירה בחשבון אחר" ובוחרים את הערוץ. אם עדיין כתוב "אופס", לוחצים "חזרה ל-Studio", ואז שוב על הכפתור כאן.');
 }
 
 function isStale(data) {
@@ -266,9 +269,29 @@ function ago(iso) {
   return `לפני ${hours} שעות`;
 }
 
+// What the top of the page says about freshness. Two clocks: the page's own reading of the public counters,
+// and the run, which brings engaged views, hours and the schedule.
+function freshness(data) {
+  if (live.at) {
+    const head = `צפיות ומנויים: נקראו מיוטיוב ${ago(live.at)}`;
+    const sub = live.error
+      ? h('span', {class: 'sub livebad'}, `הקריאה האחרונה נכשלה (${timeOf(live.failedAt)}): ${LIVE_FAILURES[live.error] || LIVE_FAILURES.http}. המספרים כאן מ־${timeOf(live.at)}.`)
+      : h('span', {class: 'sub'}, `${stamp(live.at)}. מתעדכן לבד כל ${LIVE_EVERY_MS / 60000} דקות כשהדף פתוח.`);
+    return [head, sub, h('span', {class: 'sub'}, `צפיות פעילות, שעות ותזמונים: עודכנו ${ago(data.generatedAt)}`)];
+  }
+  const sub = [h('span', {class: 'sub'}, stamp(data.generatedAt))];
+  if (live.error === 'nokey') {
+    sub.push(h('span', {class: 'sub'}, 'כדי שהצפיות והמנויים יתעדכנו כל 2 דקות חסר מפתח אחד מ־Google. ההוראות בצ\'אט המנהל.'));
+  } else if (live.error) {
+    sub.push(h('span', {class: 'sub livebad'}, `הקריאה מיוטיוב נכשלה (${timeOf(live.failedAt)}): ${LIVE_FAILURES[live.error] || LIVE_FAILURES.http}. מנסה שוב בעוד ${LIVE_EVERY_MS / 60000} דקות.`));
+  } else {
+    sub.push(h('span', {class: 'sub'}, 'קורא עכשיו מיוטיוב…'));
+  }
+  return [`כל המספרים: עודכנו ${ago(data.generatedAt)}`, sub];
+}
+
 function topBlock(data) {
-  const updated = h('div', {class: 'updated'}, `עודכן ${ago(data.generatedAt)}`,
-    h('span', {class: 'sub'}, stamp(data.generatedAt)));
+  const updated = h('div', {class: 'updated', 'aria-live': 'polite'}, freshness(data));
   return h('div', {class: 'top'},
     h('div', {}, h('h1', {}, 'לוח הערוצים'), h('a', {class: 'statuslink small', href: STATUS_PAGE}, 'מה מחכה לך: דף הסטטוס')),
     updated);
@@ -302,13 +325,13 @@ function channelTiles(data) {
         h('div', {class: 'row one'},
           tile('מנויים', count(c.subscribers), true))),
       h('div', {class: 'tgroup'},
-        h('div', {class: 'cap'}, c.statsThrough ? `נכון ל־${shortDate(c.statsThrough)}` : 'עוד לא הגיע מיוטיוב'),
+        h('div', {class: 'cap'}, c.access === 'public' ? 'יופיעו אחרי החיבור' : c.statsThrough ? `נכון ל־${shortDate(c.statsThrough)}` : 'עוד לא הגיע מיוטיוב'),
         h('div', {class: 'row'},
           tile('צפיות פעילות', count(c.engagedViews)),
           tile('שעות צפייה', one(c.hours))))),
     (c.warnings || []).map((w) => h('p', {class: 'ch-warn'}, w))));
   const note = h('div', {class: 'foot'},
-      h('p', {}, h('strong', {}, 'צפיות: '), 'כל פעם שמישהו התחיל לנגן. זה המספר שמופיע ביוטיוב מתחת לסרטון, והוא מופיע כאן ליד כל סרטון.'),
+      h('p', {}, h('strong', {}, 'צפיות ביוטיוב: '), 'כל פעם שמישהו התחיל לנגן. זה המספר שמופיע ביוטיוב מתחת לסרטון, והוא מופיע כאן ליד כל סרטון.'),
       h('p', {}, h('strong', {}, 'צפיות פעילות: '), 'רק מי שנשאר אחרי השניות הראשונות, ולכן הן תמיד פחות. זה המספר שמעיד על צופים אמיתיים.'),
       h('p', {}, 'יוטיוב מוסרת צפיות פעילות, שעות ואחוזים באיחור של כ־3 ימים, ולכן ב־Studio הם יכולים להיות גבוהים יותר באותו רגע.'),
       studioHint(data));
@@ -374,7 +397,7 @@ function upcomingBlock(data) {
     h('h2', {}, 'עולה בקרוב'),
     items.length === 0 ? h('p', {class: 'muted', style: 'padding-block:10px'}, 'אין כרגע סרטונים מתוזמנים.') : null,
     h('div', {class: 'days'}, dayBlocks(soon, todayKey, tomorrowKey)),
-    later.length ? h('details', {class: 'rest'},
+    later.length ? h('details', {class: 'rest', 'data-keep': 'later'},
       h('summary', {}, `עוד ${later.length} עד ${shortDate(later.at(-1).at)}`),
       h('div', {class: 'days'}, dayBlocks(later, todayKey, tomorrowKey))) : null,
     h('p', {class: 'foot'}, 'כל השעות בשעון ישראל.'));
@@ -389,11 +412,11 @@ function prepBlock(data) {
       h('span', {class: 'stage'}, p.stage),
       h('span', {class: 'title'}, bdi(p.title)),
       h('div', {class: 'meta'}, bdi(p.channel), p.note ? ` · ${p.note}` : ''),
-      p.more ? h('details', {class: 'more'}, h('summary', {}, 'פרטים נוספים'), h('p', {class: 'muted'}, bdi(p.more))) : null))),
+      p.more ? h('details', {class: 'more', 'data-keep': `prep-${p.id || p.title}`}, h('summary', {}, 'פרטים נוספים'), h('p', {class: 'muted'}, bdi(p.more))) : null))),
     h('p', {class: 'foot'}, 'מהרישום שלנו, לא מיוטיוב.'));
 }
 
-const NUM_LABELS = (mark) => ['צפיות', 'צפיות פעילות', 'שעות', 'אחוז נצפה', `הקלקות${mark}`];
+const NUM_LABELS = (mark) => ['צפיות ביוטיוב', 'צפיות פעילות', 'שעות', 'אחוז נצפה', `הקלקות${mark}`];
 
 function numCell(label, value, extra, live) {
   return h('div', {class: `num${live ? ' live' : ''}`},
@@ -414,12 +437,14 @@ function numsFor(v, labels) {
 }
 function moreFor(v) {
   const rows = [
+    ['לייקים', count(v.likes)],
+    ['תגובות', count(v.comments)],
     [v.reachDay ? `חשיפות ב־${shortDate(v.reachDay)}*` : 'חשיפות*', v.kind === 'short' ? null : count(v.impressions)],
     ['משך ממוצע', clock(v.avgViewSeconds)],
     ['אורך הסרטון', clock(v.duration)],
   ].filter(([, val]) => val !== null);
   if (!rows.length) return null;
-  return h('details', {class: 'more'},
+  return h('details', {class: 'more', 'data-keep': `more-${v.id}`},
     h('summary', {}, 'פרטים נוספים'),
     h('dl', {}, rows.map(([k, val]) => h('div', {}, h('dt', {}, k), h('dd', {}, ltr(val, 'n'))))));
 }
@@ -442,17 +467,24 @@ function publishedChannel(c, i, data) {
   const headerRow = h('div', {class: 'nums labels'}, labels.slice(0, 4).map((l) => h('div', {class: 'num'}, h('div', {class: 'l'}, l))));
   return h('div', {style: channelVars(i)},
     h('div', {class: 'ch-name'}, h('h3', {}, bdi(c.name)), h('a', {href: ytChannel(c)}, 'מקור: YouTube'),
-      h('span', {class: 'ch-through'}, c.statsThrough ? `צפיות: עכשיו. צפיות פעילות, שעות ואחוז נצפה: נכון ל־${shortDate(c.statsThrough)}` : 'צפיות: עכשיו. השאר עוד לא הגיע מיוטיוב')),
+      h('span', {class: 'ch-through'}, `צפיות ביוטיוב: ${viewsAsOf(c, data)}. `,
+        c.access === 'public' ? 'השאר יופיע אחרי החיבור' : c.statsThrough ? `צפיות פעילות, שעות ואחוז נצפה: נכון ל־${shortDate(c.statsThrough)}` : 'השאר עוד לא הגיע מיוטיוב')),
     h('div', {class: 'group-title'}, 'פרקים', h('span', {class: 'muted n small'}, c.long.length)),
     c.long.length ? c.long.map((v) => videoRow(v, true, labels)) : h('p', {class: 'muted small'}, 'עוד לא עלו פרקים.'),
     h('div', {class: 'group-title'}, 'שורטים', h('span', {class: 'muted n small'}, c.shorts.length)),
     c.shorts.length ? [headerRow, c.shorts.map((v) => videoRow(v, false, labels))] : h('p', {class: 'muted small'}, 'עוד לא עלו שורטים.'));
 }
 
+// The time the views next to this channel's videos were read: the page's last good reading, or the run.
+function viewsAsOf(c, data) {
+  const iso = live.at || c.lastOk || data.generatedAt;
+  return iso ? `נקראו ב־${timeOf(iso)}${dayKey(iso) === dayKey(new Date().toISOString()) ? '' : ` ${shortDate(iso)}`}` : 'עוד לא נקראו';
+}
+
 function publishedFoot(data) {
-  const waiting = data.channels.filter((c) => c.reach && c.reach.dayCount === 0);
+  const waiting = data.channels.filter((c) => c.access !== 'public' && c.reach && c.reach.dayCount === 0);
   return h('div', {class: 'foot'},
-    h('p', {}, 'המספרים מ־YouTube, מאז הפרסום של כל סרטון, חוץ מהקלקות וחשיפות. "—" אומר שיוטיוב עוד לא מסרה את הנתון, בדרך כלל כי הסרטון עלה בימים האחרונים.'),
+    h('p', {}, 'המספרים מ־YouTube, מאז הפרסום של כל סרטון, חוץ מהקלקות וחשיפות. צפיות ביוטיוב, לייקים ותגובות הם המונים שכל אחד רואה ביוטיוב. "—" אומר שיוטיוב עוד לא מסרה את הנתון, בדרך כלל כי הסרטון עלה בימים האחרונים.'),
     h('p', {}, '* הקלקות וחשיפות: של יום אחד בלבד, היום האחרון שיוטיוב מסרה על אותו סרטון, כפי שהוא הגיע. התאריך כתוב ליד. לכן הן קופצות מיום ליום ושונות מהמספר הכולל ב־Studio, ושם רואים את התמונה המלאה. "מעט נתונים": פחות מ־100 חשיפות באותו יום, אז האחוז עוד לא אומר הרבה.'),
     waiting.length ? h('p', {}, 'דוחות החשיפות עוד לא הגיעו: ', waiting.map((c, i) => h('span', {}, i ? ', ' : '', bdi(c.name))), '. יוטיוב מכינה אותם עד 48 שעות אחרי החיבור.') : null);
 }
@@ -466,7 +498,7 @@ function publishedBlock(data) {
 
 function footer(data) {
   return h('footer', {},
-    h('p', {}, 'הנתונים כאן מוצפנים, ונפתחים רק עם הקישור המלא שלך. לכן לא כדאי להעביר אותו הלאה. הכלי קורא מ־YouTube נתונים של הערוצים שאישרת, לקריאה בלבד, דרך הממשק הרשמי (YouTube API Services). ההרשאה והנתונים נשמרים מוצפנים ב־GitHub, ועותק במחשב שלך. הם לא עוברים לאף אחד אחר, והדף לא משתמש בעוגיות ולא בפרסום. שימוש בדף כפוף לתנאים של YouTube. אפשר לבטל את ההרשאה בכל רגע בדף ההרשאות של Google, ואז הנתונים של אותו ערוץ נמחקים תוך 30 יום. שאלות על הדף: בצ\'אט המנהל.'),
+    h('p', {}, 'הנתונים כאן מוצפנים, ונפתחים רק עם הקישור המלא שלך. לכן לא כדאי להעביר אותו הלאה. הכלי קורא מ־YouTube נתונים של הערוצים שאישרת, ונתונים ציבוריים בלבד של ערוצים שלך שעוד לא חוברו, לקריאה בלבד, דרך הממשק הרשמי (YouTube API Services). כשהדף פתוח הוא קורא בעצמו מיוטיוב את המונים הציבוריים, כל כמה דקות. ההרשאה והנתונים נשמרים מוצפנים ב־GitHub, ועותק במחשב שלך. הם לא עוברים לאף אחד אחר, והדף לא משתמש בעוגיות ולא בפרסום. שימוש בדף כפוף לתנאים של YouTube. אפשר לבטל את ההרשאה בכל רגע בדף ההרשאות של Google, ואז הנתונים של אותו ערוץ נמחקים תוך 30 יום. שאלות על הדף: בצ\'אט המנהל.'),
     h('nav', {},
       h('a', {href: 'https://www.youtube.com/t/terms'}, 'תנאי השימוש של YouTube'),
       h('a', {href: 'https://policies.google.com/privacy'}, 'מדיניות הפרטיות של Google'),
@@ -476,6 +508,9 @@ function footer(data) {
 
 function render(data) {
   const app = document.getElementById('app');
+  // A reading every few minutes redraws the page. What Yarden opened stays open, and the page doesn't jump.
+  const open = new Set([...app.querySelectorAll('details[open]')].map((d) => d.dataset.keep).filter(Boolean));
+  const y = window.scrollY;
   app.replaceChildren(...[
     topBlock(data),
     data.notice ? h('div', {class: 'notice'}, data.notice) : null,
@@ -486,6 +521,8 @@ function render(data) {
     publishedBlock(data),
     footer(data),
   ].filter(Boolean));
+  for (const d of app.querySelectorAll('details[data-keep]')) if (open.has(d.dataset.keep)) d.open = true;
+  window.scrollTo(0, y);
 }
 
 const FAILURES = {
@@ -516,16 +553,65 @@ async function readBoard() {
   return JSON.parse(new TextDecoder().decode(plain));
 }
 
-let loadedAt = 0;
-async function load() {
-  render(await readBoard());
-  loadedAt = Date.now();
+const LIVE_FAILURES = {
+  offline: 'אין חיבור לאינטרנט',
+  quota: 'נגמרה המכסה היומית של יוטיוב, והיא מתחדשת בעשר בבוקר',
+  blocked: 'המפתח של Google לא מאשר את הכתובת של הדף',
+  badkey: 'המפתח של Google לא עובד',
+  http: 'יוטיוב לא ענתה כרגע',
+};
+
+// board: the data from the last run, as decrypted. shown: board with the page's last good reading in it.
+// live.at is the time of that reading. On a failed reading what's on screen stays, with its time.
+let board = null;
+let shown = null;
+let lastAnswer = null;
+let boardAt = 0;
+const live = {at: null, error: null, failedAt: null};
+let reading = false;
+
+async function readCounters() {
+  if (!board || reading || document.hidden) return;
+  reading = true;
+  try {
+    const answer = await readLive({data: shown});
+    shown = applyLive(board, answer);
+    lastAnswer = answer;
+    live.at = shown.liveAt;
+    live.error = null;
+  } catch (err) {
+    live.error = err.code || 'http';
+    live.failedAt = new Date().toISOString();
+  } finally {
+    reading = false;
+  }
+  render(shown);
 }
+
+async function load() {
+  const fresh = await readBoard();
+  // A new run's list of videos and schedule replaces the old one. Its counters may be older than the last
+  // reading, so that reading goes on top, with its own time, until the next one comes in.
+  board = fresh;
+  shown = lastAnswer ? applyLive(fresh, lastAnswer) : fresh;
+  boardAt = Date.now();
+  render(shown);
+  await readCounters();
+}
+
 load().catch(showFailure);
-// A page left open in a phone's browser shouldn't show an old hour. If this read fails, what's on screen stays.
+setInterval(() => {
+  if (Date.now() - boardAt > 30 * 60000) load().catch(() => {});
+  else readCounters();
+}, LIVE_EVERY_MS);
+// A phone's browser pauses hidden pages, so coming back reads at once instead of showing an old hour.
 document.addEventListener('visibilitychange', () => {
-  if (!document.hidden && Date.now() - loadedAt > 5 * 60000) load().catch(() => {});
+  if (document.hidden) return;
+  if (Date.now() - boardAt > 30 * 60000) load().catch(() => {});
+  else if (!live.at || Date.now() - Date.parse(live.at) > 60000) readCounters();
 });
+// "Read 3 minutes ago" keeps counting between readings.
+setInterval(() => { if (shown && !document.hidden) render(shown); }, 30000);
 </script>
 </body>
 </html>

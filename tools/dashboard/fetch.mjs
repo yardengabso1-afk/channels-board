@@ -218,7 +218,7 @@ export function classifyKind(contentType, seconds) {
   return seconds !== null && seconds <= SHORT_MAX_SECONDS ? 'short' : 'long';
 }
 
-export function buildChannel({channel, videos, stats, reach, totals, now, warnings}) {
+export function buildChannel({channel, videos, stats, reach, totals, now, warnings, publicOnly = false}) {
   const long = [], shorts = [], scheduled = [];
   for (const v of videos) {
     const seconds = durationSeconds(v.contentDetails?.duration);
@@ -244,6 +244,8 @@ export function buildChannel({channel, videos, stats, reach, totals, now, warnin
       engagedViews: num(s?.engagedViews),
       // The public count is live. Analytics runs a few days behind, so it is only the fallback.
       views: num(v.statistics?.viewCount) ?? num(s?.views),
+      likes: num(v.statistics?.likeCount),
+      comments: num(v.statistics?.commentCount),
       hours: s?.estimatedMinutesWatched === undefined ? null : s.estimatedMinutesWatched / 60,
       avgViewPct: num(s?.averageViewPercentage),
       avgViewSeconds: num(s?.averageViewDuration),
@@ -260,9 +262,10 @@ export function buildChannel({channel, videos, stats, reach, totals, now, warnin
 
   const out = [...warnings];
   // The docs do not promise that the uploads playlist lists private videos, so an empty list gets a visible note.
-  if (scheduled.length === 0) out.push('יוטיוב לא החזירה סרטונים מתוזמנים לערוץ הזה. אם יש כאלה ב־Studio, הרשימה כאן חסרה.');
+  if (scheduled.length === 0 && !publicOnly) out.push('יוטיוב לא החזירה סרטונים מתוזמנים לערוץ הזה. אם יש כאלה ב־Studio, הרשימה כאן חסרה.');
   return {
     id: channel.id,
+    access: publicOnly ? 'public' : 'owner',
     name: channel.snippet?.title ?? channel.id,
     handle: channel.snippet?.customUrl ?? null,
     status: 'ok',
@@ -305,6 +308,26 @@ export async function fetchOne({http, client, tokenRecord, paths, now}) {
     reachWarnings.push(`דוחות החשיפות לא נקראו הפעם (${err.message}).`);
   }
   return buildChannel({channel, videos, stats, reach: latestReach(reachState), totals, now, warnings: [...warnings, ...reachWarnings]});
+}
+
+// A channel that isn't connected yet, read with another channel's token: only what anyone can see on YouTube.
+// Public statistics are Non-Authorized Data (Developer Policies III.E.4.e): kept no longer than 30 days unless
+// refreshed, which keepLastGood already does. Nothing from Analytics or Reporting, and no private videos.
+export const PUBLIC_ONLY_NOTE = 'הערוץ עוד לא מחובר ללוח, אז רואים כאן רק מה שפומבי ביוטיוב: צפיות, לייקים, תגובות ומנויים. צפיות פעילות, שעות, חשיפות וסרטונים מתוזמנים יופיעו אחרי שתאשר את הערוץ.';
+
+export async function fetchPublic({http, client, tokenRecord, channelId, now}) {
+  const token = await refreshAccessToken({http, client, refreshToken: tokenRecord.refreshToken});
+  const res = await apiGet(http, url(`${DATA_API}/channels`, {part: 'snippet,statistics,contentDetails', id: channelId}), token);
+  const channel = (await res.json()).items?.[0];
+  if (!channel) throw new ApiError('channels.list returned no channel');
+  const uploads = channel.contentDetails?.relatedPlaylists?.uploads;
+  const ids = uploads ? await readUploadIds(http, token, uploads) : [];
+  const videos = await readVideos(http, token, ids);
+  const none = {engagedViews: null, views: null, hours: null, statsThrough: null};
+  return buildChannel({
+    channel, videos, stats: new Map(), reach: {perVideo: new Map(), lastDay: null, dayCount: 0},
+    totals: none, now, warnings: [PUBLIC_ONLY_NOTE], publicOnly: true,
+  });
 }
 
 // ---- Thumbnails ----
@@ -381,15 +404,34 @@ export async function runFetch({http = fetch, paths = pathsFor(), now = Date.now
 
   const channels = [];
   let failed = 0;
+  let reader = null; // the first channel whose token works also reads the channels that aren't connected yet
   for (const tokenRecord of tokens) {
     try {
       channels.push(await fetchOne({http, client, tokenRecord, paths, now}));
+      reader ??= tokenRecord;
       log(`ok: ${tokenRecord.channelTitle}`);
     } catch (err) {
       failed++;
       const reconnect = err instanceof ReconnectError;
       log(`failed: ${tokenRecord.channelTitle}: ${reconnect ? 'needs reconnecting' : err.message}`);
       channels.push(keepLastGood({tokenRecord, prev: prevById.get(tokenRecord.channelId), reconnect, err, now}));
+    }
+  }
+  // Once a channel is connected, its own token takes over and the public reading stops.
+  const connected = new Set(tokens.map((t) => t.channelId));
+  for (const entry of readJSONFile(paths.publicChannels, {channels: []}).channels) {
+    if (connected.has(entry.id)) continue;
+    const prev = prevById.get(entry.id);
+    const record = {channelId: entry.id, channelTitle: prev?.name ?? entry.name ?? entry.id};
+    try {
+      if (!reader) throw new ApiError('no connected channel could be read');
+      channels.push(await fetchPublic({http, client, tokenRecord: reader, channelId: entry.id, now}));
+      log(`ok (public only): ${record.channelTitle}`);
+    } catch (err) {
+      failed++;
+      log(`failed (public only): ${record.channelTitle}: ${err.message}`);
+      const kept = keepLastGood({tokenRecord: record, prev, reconnect: false, err, now});
+      channels.push({...kept, access: 'public', warnings: kept.warnings?.length ? kept.warnings : [PUBLIC_ONLY_NOTE]});
     }
   }
 

@@ -2,6 +2,9 @@
 //   BOARD_KEY      32 random bytes in base64url. The page gets the same key from its link, after the #.
 //   BOARD_SECRETS  base64 of {client, tokens, pipeline}, written by push-cloud.mjs.
 //   PAGES_URL      where the last run's sealed files are served, so this run can carry them forward.
+//   LIVE_API_KEY   optional. The board's YouTube Data API key, which Yarden saves as a GitHub secret
+//                  (dashboard/live-setup.html). It goes into the sealed data, so the page can read the
+//                  public counters itself every few minutes (live.mjs). Never printed, never in a file in the clear.
 //
 // THIS REPOSITORY IS PUBLIC AND SO ARE ITS RUN LOGS. Nothing about a channel may reach stdout or stderr:
 // no name, no number, no message from an API. Counts, HTTP codes and code locations only.
@@ -69,9 +72,10 @@ function placeBundle(paths, bundle) {
   }, {mode: 0o600});
   for (const token of bundle.tokens) saveToken(token, paths);
   writeJSONFile(paths.pipeline, {items: bundle.pipeline ?? []});
+  writeJSONFile(paths.publicChannels, {channels: bundle.publicChannels ?? []});
 }
 
-export async function runCloud({key, bundle, base, root, http = fetch, now = Date.now()}) {
+export async function runCloud({key, bundle, base, root, http = fetch, now = Date.now(), liveKey = ''}) {
   const paths = pathsFor(root);
   placeBundle(paths, bundle);
   const previous = await readPrevious({http, base, key});
@@ -81,6 +85,8 @@ export async function runCloud({key, bundle, base, root, http = fetch, now = Dat
   }
 
   const {data, failed} = await runFetch({http, paths, now, log: () => {}, remoteThumbs: true});
+  // Only inside the sealed box: the page opens it with Yarden's link and reads the counters itself.
+  if (liveKey.trim()) data.live = {apiKey: liveKey.trim()};
 
   const reach = {};
   if (existsSync(paths.reach)) {
@@ -100,13 +106,14 @@ async function main() {
   const bundle = JSON.parse(Buffer.from(process.env.BOARD_SECRETS ?? '', 'base64').toString('utf8'));
   const root = mkdtempSync(join(process.env.RUNNER_TEMP ?? tmpdir(), 'board-'));
   try {
-    const {dataBox, stateBox, failed, total, unreadable} = await runCloud({key, bundle, base: process.env.PAGES_URL, root});
+    const liveKey = process.env.LIVE_API_KEY ?? '';
+    const {dataBox, stateBox, failed, total, unreadable} = await runCloud({key, bundle, base: process.env.PAGES_URL, root, liveKey});
     const site = join(ROOT, '_site');
     cpSync(join(ROOT, 'site'), site, {recursive: true});
     writeFileSync(join(site, 'board', DATA_FILE), JSON.stringify(dataBox));
     writeFileSync(join(site, 'board', STATE_FILE), JSON.stringify(stateBox));
     if (unreadable) console.log('the last run\'s files could not be opened, so this run started fresh');
-    console.log(`read ${total - failed} of ${total} channels`);
+    console.log(`read ${total - failed} of ${total} channels; live counters ${liveKey.trim() ? 'on' : 'off'}`);
     if (process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT, `failed=${failed}\n`);
   } finally {
     rmSync(root, {recursive: true, force: true});
