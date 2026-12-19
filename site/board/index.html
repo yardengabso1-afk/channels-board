@@ -180,7 +180,7 @@ details.more dd { margin: 0; color: var(--ink); }
 .subs { display: flex; flex-wrap: wrap; gap: 4px 16px; padding-block: 10px 4px; font-size: 14px; color: var(--muted); }
 .subs b { font-family: var(--font-num); color: var(--ink); font-weight: 600; }
 .nowrow { display: grid; grid-template-columns: 96px minmax(0, 1fr); gap: 4px 10px; padding-block: 10px; border-block-end: 1px solid var(--rule); align-items: start; }
-.nowrow img, .nowrow .nothumb { width: 96px; }
+.nowrow img, .nowrow .nothumb { display: block; width: 96px; height: auto; aspect-ratio: 16 / 9; object-fit: cover; background: var(--rule); }
 .nowrow .title { font-weight: 500; line-height: 1.35; display: block; }
 .nowrow .big { font-family: var(--font-num); font-weight: 600; font-size: 20px; line-height: 1.2; color: var(--ch); }
 .nowrow .big small { font-family: var(--font-body); font-size: 13px; font-weight: 400; color: var(--muted); }
@@ -201,7 +201,8 @@ footer nav { display: flex; flex-wrap: wrap; gap: 4px 16px; }
 <body>
 <div id="app" class="wrap"><p id="loading">טוען…</p></div>
 <script type="module">
-import {LIVE_EVERY_MS, applyLive, readLive} from './live.js';
+// GitHub Pages lets browsers keep files for 10 minutes. Change the ?v= whenever live.mjs changes.
+import {LIVE_EVERY_MS, applyLive, readLive} from './live.js?v=2026-12-19b';
 const STATUS_PAGE = 'https://claude.ai/artifact/KkWyxr5fmKXDjU3SMCkCYU';
 const TZ = 'Asia/Jerusalem';
 // GitHub's schedule runs every 4 to 7 hours in practice (README), so 12 hours means runs were missed.
