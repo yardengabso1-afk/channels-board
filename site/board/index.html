@@ -595,7 +595,8 @@ function commentRow(m, data, titles) {
 function commentsBlock(data) {
   if (!data.comments && !live.error) return null;
   const titles = videoTitles(data);
-  const list = data.comments || [];
+  // The channels' own comments (the pinned questions) aren't something to answer, so they stay out.
+  const list = (data.comments || []).filter((m) => !m.byChannel);
   const failed = Object.entries(data.commentErrors || {}).map(([id, code]) => {
     const c = data.channels.find((x) => x.id === id);
     return c ? `${c.name}: ${COMMENT_FAILURES[code] || COMMENT_FAILURES.http}` : null;
@@ -608,7 +609,7 @@ function commentsBlock(data) {
     list.length > COMMENTS_SHOWN ? h('details', {class: 'rest', 'data-keep': 'comments-rest'}, h('summary', {}, `עוד ${list.length - COMMENTS_SHOWN}`), list.slice(COMMENTS_SHOWN).map((m) => commentRow(m, data, titles))) : null,
     failed.length ? h('p', {class: 'ch-warn'}, `התגובות לא נקראו: ${failed.join('; ')}.`) : null,
     h('div', {class: 'foot'},
-      h('p', {}, 'רק תגובות שכל אחד רואה ביוטיוב, עד 20 האחרונות מכל ערוץ. תגובות שמחכות לאישור שלך או שיוטיוב סיננה, ותשובות בתוך שרשור, מופיעות רק ב־Studio.'),
+      h('p', {}, 'רק תגובות שכל אחד רואה ביוטיוב, מתוך 20 האחרונות בכל ערוץ, בלי התגובות של הערוצים עצמם. תגובות שמחכות לאישור שלך או שיוטיוב סיננה, ותשובות בתוך שרשור, מופיעות רק ב־Studio.'),
       h('p', {}, '"לענות ב־Studio" פותח את התגובות של הערוץ. אם נפתח "אופס", הדפדפן מחובר לערוץ אחר: לוחצים "בחירה בחשבון אחר" ובוחרים את הערוץ. בדקתי ב־19.12: קישור לא מחליף ערוץ לבד.')));
 }
 
