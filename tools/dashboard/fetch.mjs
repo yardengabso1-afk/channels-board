@@ -311,7 +311,7 @@ export async function fetchOne({http, client, tokenRecord, paths, now}) {
 }
 
 // A channel that isn't connected yet, read with another channel's token: only what anyone can see on YouTube.
-// Public statistics are Non-Authorized Data (Developer Policies III.E.4.e): kept no longer than 30 days unless
+// Public statistics are Non-Authorized Data (Developer Policies III.E.4.b and d): kept no longer than 30 days unless
 // refreshed, which keepLastGood already does. Nothing from Analytics or Reporting, and no private videos.
 export const PUBLIC_ONLY_NOTE = 'הערוץ עוד לא מחובר ללוח, אז רואים כאן רק מה שפומבי ביוטיוב: צפיות, לייקים, תגובות ומנויים. צפיות פעילות, שעות, חשיפות וסרטונים מתוזמנים יופיעו אחרי שתאשר את הערוץ.';
 
